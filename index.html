@@ -312,6 +312,12 @@
     };
 
     const CEFR_INFO = {
+      'Pre-A1': {
+        title: 'Pre-A1 Starter',
+        desc: 'مرحلة تأسيسية أولية للتعرف على الحروف والأصوات والكلمات البسيطة بالصور.',
+        recsKids: ['البدء بتعلّم الحروف الإنجليزية وأصواتها (Phonics) عبر الألعاب المصورة.', 'ربط الكلمات اليومية الأساسية (الألوان، الأرقام، الحيوانات) بالصور.', 'الاستماع لأغاني وقصص إنجليزية قصيرة جداً لمدة 10 دقائق يومياً.'],
+        recsAdults: ['البدء بتعلّم الحروف والأصوات والكلمات اليومية الأساسية.']
+      },
       A1: {
         title: 'Beginner',
         desc: 'يمتلك أساسيات التواصل اليومي البسيط، ويمكنه فهم الكلمات المألوفة والتعريف بنفسه.',
@@ -390,7 +396,7 @@
       };
     }
 
-    function computeAutoLevelAndSublevel(answers, overallScore) {
+    function computeAutoLevelAndSublevel(answers, overallScore, isKids) {
       const byLvl = { A1: { c: 0, t: 0 }, A2: { c: 0, t: 0 }, B1: { c: 0, t: 0 }, B2: { c: 0, t: 0 }, C1: { c: 0, t: 0 } };
       answers.forEach((a) => {
         if (byLvl[a.level]) {
@@ -400,6 +406,35 @@
       });
       const pct = (lvl) => (byLvl[lvl].t > 0 ? Math.round((byLvl[lvl].c / byLvl[lvl].t) * 100) : 0);
 
+      // Kids (< 15): Pre-A1 (2 levels) + Levels 1-9 (A1..B1)
+      if (isKids) {
+        let earned = 'A1';
+        if (byLvl.B1.t >= 2 && pct('B1') >= 60 && overallScore >= 55) {
+          earned = 'B1';
+        } else if (byLvl.A2.t >= 2 && pct('A2') >= 60) {
+          earned = 'A2';
+        } else if (pct('A1') < 60 && overallScore < 55) {
+          const preNum = (pct('A1') < 35 && overallScore < 40) ? 1 : 2;
+          return {
+            cefrLevel: 'Pre-A1',
+            displayBig: `Pre-A1 (${preNum})`,
+            subLevel: `Pre-A1 (${preNum})`,
+            abilityOut: preNum === 1 ? 0.25 : 0.65
+          };
+        }
+        const lvlScore = byLvl[earned].t > 0 ? pct(earned) : overallScore;
+        const blended = Math.round(lvlScore * 0.65 + overallScore * 0.35);
+        const subWithin = blended < 65 ? 1 : blended < 85 ? 2 : 3;
+        const globalLvl = LEVELS.indexOf(earned) * 3 + subWithin; // 1..9
+        return {
+          cefrLevel: earned,
+          displayBig: `Level ${globalLvl}`,
+          subLevel: `Level ${globalLvl} (${earned})`,
+          abilityOut: Number((LEVELS.indexOf(earned) + (subWithin === 1 ? 0.25 : subWithin === 2 ? 0.55 : 0.85)).toFixed(2))
+        };
+      }
+
+      // Adults (>= 15): Levels 1-15 (A1..C1)
       let earned = 'A1';
       if (byLvl.C1.t >= 2 && pct('C1') >= 70 && (byLvl.B2.t === 0 || pct('B2') >= 65) && overallScore >= 75) {
         earned = 'C1';
@@ -413,15 +448,25 @@
 
       const lvlScore = byLvl[earned].t > 0 ? pct(earned) : overallScore;
       const blended = Math.round(lvlScore * 0.65 + overallScore * 0.35);
-      const subNum = blended < 65 ? 1 : blended < 85 ? 2 : 3;
+      const subWithin = blended < 65 ? 1 : blended < 85 ? 2 : 3;
+      const globalLvl = LEVELS.indexOf(earned) * 3 + subWithin; // 1..15
       const tierIdx = LEVELS.indexOf(earned);
-      const calibratedAbility = Number((tierIdx + (subNum === 1 ? 0.25 : subNum === 2 ? 0.55 : 0.85)).toFixed(2));
-      return { cefrLevel: earned, subNum, subLevel: `${earned} - Level ${subNum}`, abilityOut: calibratedAbility };
+      return {
+        cefrLevel: earned,
+        displayBig: `Level ${globalLvl}`,
+        subLevel: `Level ${globalLvl} (${earned})`,
+        abilityOut: Number((tierIdx + (subWithin === 1 ? 0.25 : subWithin === 2 ? 0.55 : 0.85)).toFixed(2))
+      };
     }
 
-    function computeManualSublevel(levelCode, scorePct) {
-      const subNum = scorePct < 55 ? 1 : scorePct < 80 ? 2 : 3;
-      return { subNum, subLevel: `${levelCode} - Level ${subNum}` };
+    function computeManualSublevel(levelCode, scorePct, isKids) {
+      if (isKids && levelCode === 'A1' && scorePct < 45) {
+        const preNum = scorePct < 25 ? 1 : 2;
+        return { cefrLevel: 'Pre-A1', displayBig: `Pre-A1 (${preNum})`, subLevel: `Pre-A1 (${preNum})` };
+      }
+      const subWithin = scorePct < 55 ? 1 : scorePct < 80 ? 2 : 3;
+      const globalLvl = LEVELS.indexOf(levelCode) * 3 + subWithin;
+      return { cefrLevel: levelCode, displayBig: `Level ${globalLvl}`, subLevel: `Level ${globalLvl} (${levelCode})` };
     }
 
     const state = {
@@ -475,6 +520,15 @@
       }
       $('age-track-label').textContent = tr.label;
       $('age-track-qcount').textContent = `${tr.totalQuestions} Questions`;
+      document.querySelectorAll('.level-pill').forEach((btn) => {
+        const restricted = tr.isKids && (btn.dataset.level === 'B2' || btn.dataset.level === 'C1');
+        btn.disabled = restricted;
+        btn.classList.toggle('opacity-35', restricted);
+        btn.classList.toggle('cursor-not-allowed', restricted);
+      });
+      if (tr.isKids && (state.manualLevel === 'B2' || state.manualLevel === 'C1')) {
+        document.querySelector('.level-pill[data-level="B1"]').click();
+      }
     });
 
     function setTestMode(mode) {
@@ -838,10 +892,11 @@
       if (isCorrect) state.skillStats[q.skill].correct += 1;
 
       if (state.mode === 'auto') {
+        const maxTier = state.track.isKids ? 2 : 4; // Kids (<15) max is B1 (tier 2 -> Level 9)
         if (isCorrect) {
           state.streakCorrect += 1;
           if (state.streakCorrect >= 2) {
-            state.currentTier = Math.min(4, state.currentTier + 1);
+            state.currentTier = Math.min(maxTier, state.currentTier + 1);
             state.streakCorrect = 0;
           }
         } else {
@@ -867,17 +922,16 @@
       const totalCorrect = state.answers.filter((a) => a.isCorrect).length;
       const overallScore = Math.round((totalCorrect / coreTotal) * 100);
 
-      let cefrLevel, subNum, subLevel, levelTitle, abilityOut;
+      let cefrLevel, displayBig, subLevel, levelTitle, abilityOut;
       if (state.mode === 'manual') {
-        cefrLevel = state.manualLevel;
-        ({ subNum, subLevel } = computeManualSublevel(cefrLevel, overallScore));
+        ({ cefrLevel, displayBig, subLevel } = computeManualSublevel(state.manualLevel, overallScore, state.track.isKids));
         levelTitle = `${CEFR_INFO[cefrLevel].title} (${subLevel})`;
-        abilityOut = Number((LEVELS.indexOf(cefrLevel) + overallScore / 100).toFixed(2));
-        $('res-mode-badge').textContent = `اختبار مستوى مخصص (${cefrLevel})`;
+        abilityOut = Number((Math.max(0, LEVELS.indexOf(cefrLevel)) + overallScore / 100).toFixed(2));
+        $('res-mode-badge').textContent = `اختبار مستوى مخصص (${state.manualLevel})`;
       } else {
-        ({ cefrLevel, subNum, subLevel, abilityOut } = computeAutoLevelAndSublevel(state.answers, overallScore));
+        ({ cefrLevel, displayBig, subLevel, abilityOut } = computeAutoLevelAndSublevel(state.answers, overallScore, state.track.isKids));
         levelTitle = `${CEFR_INFO[cefrLevel].title} (${subLevel})`;
-        $('res-mode-badge').textContent = 'تقييم شامل متدرج من A1';
+        $('res-mode-badge').textContent = state.track.isKids ? 'تقييم شامل للأطفال (حتى Level 9)' : 'تقييم شامل للكبار (حتى Level 15)';
       }
 
       const skillPct = {};
@@ -909,7 +963,7 @@
       showScreen('screen-results');
       $('res-track-badge').textContent = state.track.badgeAr;
       $('res-student-heading').textContent = `${state.studentName} (${state.studentAge} سنة)`;
-      $('res-sublevel-big').textContent = `Level ${subNum}`;
+      $('res-sublevel-big').textContent = displayBig;
       $('res-cefr-badge').textContent = `${cefrLevel} • ${info.title}`;
       $('res-level-desc').textContent = info.desc;
       $('res-accuracy').textContent = `${overallScore}%`;
